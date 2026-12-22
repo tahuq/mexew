@@ -1,104 +1,70 @@
-# mexew
+# qimeg
 
-mexew validates archives for mtime guard and reports problems in a stable, sortable format.
+TOML diff tool: qimeg compares two configuration files by meaning, ignoring order and formatting.
 
-Mtime guard checks for archives (python, single file, no dependencies)
+## Text diffs mislead
 
+Reordering tables, switching between inline and expanded syntax or rewrapping an array produces a large textual diff with no change in behaviour. The one value that did change hides inside it. Comparing parsed data removes the noise.
 
-## Documentation
-
-- [Usage guide](./USAGE.md): commands, flags and exit codes
-- [Design notes](./DESIGN.md): scope and the decisions behind the output format
-- [FAQ](./FAQ.md): common questions about mtime guard
-- [Changelog](./CHANGELOG.md): what changed in each release
-- [Examples](./EXAMPLES.md): sample inputs and the reports they produce
-- [Releases](https://github.com/tahuq/mexew/releases) and [wiki](https://github.com/tahuq/mexew/wiki)
-
-## Setup
+## Usage
 
 ```sh
-pip install git+https://github.com/tahuq/mexew
+qimeg old.toml new.toml
+qimeg --ignore 'tool.cache.*' a.toml b.toml
+qimeg --format json base.toml override.toml
 ```
 
-Zero dependencies; requires Python 3.10 or newer.
+Each difference is one line with a marker, the dotted key path and the old and new values.
 
-## Quick start
+## Change kinds
 
-```sh
-python -m mexew sample.zip
-```
+- `+` for a key present only in the second file.
+- `-` for a key present only in the first.
+- `~` for a changed value.
+- `!` for a changed type, such as a string becoming an integer.
 
-From code:
+The last category deserves its own marker because `"8080"` and `8080` look alike to a person and not to a program.
 
-```python
-from main import run
+## Arrays
 
-code = run(["--apply", "sample.zip"])
-raise SystemExit(code)
-```
+Order usually matters in arrays, so they are compared by position. For lists of tables that have a natural identifier, `--key name` matches elements by that field, so that inserting an entry at the top does not report every later one as changed. `--unordered` treats named arrays as sets.
 
-Returns 0 if nothing was found, 1 if any check failed, 2 if the input could not be read.
+## Dates and floats
 
-## Command-line options
+Offset datetimes are compared as instants, so the same moment written in two zones is equal. Floats are compared exactly, with a special case for not-a-number which equals itself here to avoid permanent phantom differences. Integers written in hexadecimal equal their decimal form.
 
-| Option | Effect |
-|---|---|
-| `--stop` | halt after the first failing check |
-| `--from-stdin` | take input on standard input |
-| `--first N` | check only the first N entrys |
-| `--no-output` | only the exit status matters |
-| `--json` | emit a JSON array of findings |
+## Comments
 
-## The problem
+Comments are not part of the data and are ignored by default. `--comments` adds a section listing comment changes, which is useful when a file documents its own settings and someone removed the explanation.
 
-What goes wrong in practice: the central directory at the end of a zip is the authoritative index; and separately, timestamps in zip have two-second resolution and no time zone.
+## Git integration
 
-## Checks
+Registering qimeg as an external diff driver for `*.toml` makes `git log -p` show semantic changes. `qimeg --install-driver` prints the two configuration snippets for you to add and changes nothing itself.
 
-- ZIP file names have no fixed encoding unless the UTF-8 flag is set.
-- A small archive can expand to a huge size (decompression bombs).
-- Tar stores Unix permissions and owners that zip usually does not.
-- Entries with ../ in the name can write outside the target directory (zip slip).
+## Exit status
 
-## Common questions
+0 means equivalent, 1 means different and 2 means a file failed to parse, matching the convention of the classic diff utility. This makes it simple to assert that a formatting commit changed nothing.
 
-**Why not a full framework?**
-This is meant to be dropped into a script without adding a dependency tree.
+## Three way comparison
 
-**Large inputs?**
-It reads entrys incrementally, so memory use stays low.
+Given a common base and two edited versions, `--merge-base` shows which side changed each key and highlights keys both sides changed differently. It does not write a merged file.
 
+## Installing
 
-## Reporting issues
+It is pure Python and uses the standard TOML reader on recent interpreters, falling back to the small `tomli` package on older ones.
 
-Please paste the exact input; most bugs are edge cases.
+## Secrets in output
 
-## Reference
+Keys containing words such as password or token have their values masked in the report, with a note that they changed. `--reveal` disables masking for local use.
 
-The central directory at the end of a zip is the authoritative index. Timestamps in zip have two-second resolution and no time zone. ZIP file names have no fixed encoding unless the UTF-8 flag is set. A small archive can expand to a huge size (decompression bombs). Tar stores Unix permissions and owners that zip usually does not. Entries with ../ in the name can write outside the target directory (zip slip).
+## Lock files
 
-## Example run
+Generated lock files are large and reordered freely by their tools. For the common layout of a `package` array, the name and version pair is used as the identifier automatically, so the report reads as a list of upgrades, additions and removals.
 
-```
-[FIXABLE] mexew entry=1 the central directory at the end of a zip is the authoritati
-[FIXABLE] mexew entry=2 timestamps in zip have two-second resolution and no time zon
-[OK] mexew entry=3 ZIP file names have no fixed encoding unless the UTF-8 flag 
-[FIXABLE] mexew entry=4 a small archive can expand to a huge size (decompression bom
-[WARN] mexew entry=5 tar stores Unix permissions and owners that zip usually does
-[WARN] mexew entry=6 entries with ../ in the name can write outside the target di
-[OK] mexew entry=7 the central directory at the end of a zip is the authoritati
-[WARN] mexew entry=8 timestamps in zip have two-second resolution and no time zon
-[FIXABLE] mexew entry=9 ZIP file names have no fixed encoding unless the UTF-8 flag 
-```
+## Errors
 
-## How it is tested
+A parse failure reports the file, line and column along with the parser's message. Duplicate keys are errors under the specification, and both locations are shown.
 
-Tests run every check against small inputs and compare the result with a golden file. Regressions get a new golden file.
+## Output order
 
-## Principles
-
-Fails closed; options open it up. Unclear input is flagged rather than interpreted. Stable ordering of results.
-
-## Releases
-
-- 0.1.0 published as a GitHub release.
+Changes are listed by key path, so two runs on the same pair of files print identical reports.
